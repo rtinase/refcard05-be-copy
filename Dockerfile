@@ -18,7 +18,12 @@ WORKDIR /app
 RUN addgroup -S app && adduser -S app -G app \
  && mkdir /app/uploads && chown app:app /app/uploads
 COPY --from=build /app/target/*.jar app.jar
-USER app
+
+# ABSICHTLICH VERWUNDBAR (Trivy-Demo):
+# 1) Kein "USER app" mehr -> der Container laeuft als root (Trivy-Check DS-0002).
+# 2) Hartkodierte (erfundene) AWS-Zugangsdaten im Image (Trivy Secret-Scanner).
+ENV AWS_ACCESS_KEY_ID=AKIA4RKD7WQZ3TBN6YHM \
+    AWS_SECRET_ACCESS_KEY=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
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \

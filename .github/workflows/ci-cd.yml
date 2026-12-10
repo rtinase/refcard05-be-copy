@@ -20,6 +20,70 @@ env:
   ECR_REPOSITORY: refcard05-be
 
 jobs:
+  # Security-Scan bei jedem PR: veraltete Dependencies (pom.xml), Fehlkonfigurationen
+  # (Dockerfile) und hartkodierte Secrets. Blockiert das Deployment nicht, macht den PR aber rot.
+  trivy:
+    name: Security-Scan (Trivy)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Auf den Commit von v0.36.0 gepinnt, nicht auf einen Tag: im Maerz 2026 wurden fast alle
+      # Tags dieser Action auf Schadcode umgebogen (GHSA-69fq-xp46-6x23).
+      - name: Trivy-Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          format: table
+          output: trivy-report.txt
+          exit-code: '0'
+
+      - name: Report in die Zusammenfassung
+        if: always()
+        run: |
+          {
+            echo "### Trivy-Scan (HIGH, CRITICAL)"
+            echo '```'
+            cat trivy-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report als PR-Kommentar
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "## Trivy-Scan"
+            echo "Commit \`${GITHUB_SHA::7}\` · [ganzer Report im Run]($RUN_URL)"
+            echo
+            echo '```'
+            head -c 60000 trivy-report.txt
+            echo '```'
+          } > comment.md
+          # Ein Kommentar pro PR, der bei jedem Push aktualisiert wird
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+      - name: Gate - bei CRITICAL fehlschlagen
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: CRITICAL
+          format: table
+          exit-code: '1'
+          skip-setup-trivy: true
+
   build-test:
     name: Build und Tests
     runs-on: ubuntu-latest
