@@ -45,13 +45,36 @@ jobs:
           output: trivy-report.txt
           exit-code: '0'
 
+      # Zweiter Scan: das gebaute Docker-Image. Nur OS-Pakete des Base-Images,
+      # die Java-Libraries hat der Dateisystem-Scan oben schon abgedeckt.
+      - name: Docker-Image fuer den Scan bauen
+        run: docker build -t refcard05-be:scan .
+
+      - name: Trivy-Scan Docker-Image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PKG_TYPES: os
+        with:
+          scan-type: image
+          image-ref: refcard05-be:scan
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          format: table
+          output: trivy-image.txt
+          exit-code: '0'
+          skip-setup-trivy: true
+
       - name: Report in die Zusammenfassung
         if: always()
         run: |
           {
-            echo "### Trivy-Scan (HIGH, CRITICAL)"
+            echo "### Trivy: Repository (HIGH, CRITICAL)"
             echo '```'
             cat trivy-report.txt
+            echo '```'
+            echo "### Trivy: Docker-Image (HIGH, CRITICAL)"
+            echo '```'
+            cat trivy-image.txt 2>/dev/null || echo "Image-Scan nicht gelaufen"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -66,23 +89,24 @@ jobs:
             echo "## Trivy-Scan"
             echo "Commit \`${GITHUB_SHA::7}\` · [ganzer Report im Run]($RUN_URL)"
             echo
+            echo "### Repository (Dependencies, Dockerfile, Secrets)"
             echo '```'
-            head -c 60000 trivy-report.txt
+            head -c 40000 trivy-report.txt
+            echo '```'
+            echo "### Docker-Image (Base-Image)"
+            echo '```'
+            head -c 20000 trivy-image.txt
             echo '```'
           } > comment.md
           # Ein Kommentar pro PR, der bei jedem Push aktualisiert wird
           gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
 
       - name: Gate - bei CRITICAL fehlschlagen
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,misconfig,secret
-          severity: CRITICAL
-          format: table
-          exit-code: '1'
-          skip-setup-trivy: true
+        run: |
+          if grep -hE 'CRITICAL: [1-9]' trivy-report.txt trivy-image.txt; then
+            echo "::error title=Trivy::CRITICAL-Funde, siehe Report"
+            exit 1
+          fi
 
   build-test:
     name: Build und Tests

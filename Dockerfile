@@ -12,7 +12,10 @@ COPY src ./src
 RUN mvn -B -q clean package -DskipTests
 
 # --- Stage 2: Runtime ---
-FROM eclipse-temurin:21-jre-alpine
+# ABSICHTLICH VERWUNDBAR (Trivy-Demo): altes, fest gepinntes Base-Image von Ende 2023
+# (Java 21.0.1 auf Alpine 3.18.5). Alpine 3.18 bekommt keine Security-Updates mehr.
+# Sicher waere: FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21.0.1_12-jre-alpine
 WORKDIR /app
 
 RUN addgroup -S app && adduser -S app -G app \
