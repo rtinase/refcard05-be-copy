@@ -82,6 +82,20 @@
 			<version>0.30</version>
 		</dependency>
 
+		<!-- ABSICHTLICH VERWUNDBAR (Trivy-Demo): veraltete Dependencies mit bekannten CVEs.
+		     commons-text 1.9: CVE-2022-42889 "Text4Shell" (CRITICAL), gefixt in 1.10.0
+		     commons-collections 3.2.1: CVE-2015-7501 / CVE-2015-6420, unsichere Deserialisierung (CRITICAL), gefixt in 3.2.2 -->
+		<dependency>
+			<groupId>org.apache.commons</groupId>
+			<artifactId>commons-text</artifactId>
+			<version>1.9</version>
+		</dependency>
+		<dependency>
+			<groupId>commons-collections</groupId>
+			<artifactId>commons-collections</artifactId>
+			<version>3.2.1</version>
+		</dependency>
+
 	</dependencies>
 
 	<build>

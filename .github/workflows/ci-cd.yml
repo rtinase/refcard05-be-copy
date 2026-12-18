@@ -20,6 +20,94 @@ env:
   ECR_REPOSITORY: refcard05-be
 
 jobs:
+  # Security-Scan bei jedem PR: veraltete Dependencies (pom.xml), Fehlkonfigurationen
+  # (Dockerfile) und hartkodierte Secrets. Blockiert das Deployment nicht, macht den PR aber rot.
+  trivy:
+    name: Security-Scan (Trivy)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Auf den Commit von v0.36.0 gepinnt, nicht auf einen Tag: im Maerz 2026 wurden fast alle
+      # Tags dieser Action auf Schadcode umgebogen (GHSA-69fq-xp46-6x23).
+      - name: Trivy-Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          format: table
+          output: trivy-report.txt
+          exit-code: '0'
+
+      # Zweiter Scan: das gebaute Docker-Image. Nur OS-Pakete des Base-Images,
+      # die Java-Libraries hat der Dateisystem-Scan oben schon abgedeckt.
+      - name: Docker-Image fuer den Scan bauen
+        run: docker build -t refcard05-be:scan .
+
+      - name: Trivy-Scan Docker-Image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PKG_TYPES: os
+        with:
+          scan-type: image
+          image-ref: refcard05-be:scan
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          format: table
+          output: trivy-image.txt
+          exit-code: '0'
+          skip-setup-trivy: true
+
+      - name: Report in die Zusammenfassung
+        if: always()
+        run: |
+          {
+            echo "### Trivy: Repository (HIGH, CRITICAL)"
+            echo '```'
+            cat trivy-report.txt
+            echo '```'
+            echo "### Trivy: Docker-Image (HIGH, CRITICAL)"
+            echo '```'
+            cat trivy-image.txt 2>/dev/null || echo "Image-Scan nicht gelaufen"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report als PR-Kommentar
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "## Trivy-Scan"
+            echo "Commit \`${GITHUB_SHA::7}\` · [ganzer Report im Run]($RUN_URL)"
+            echo
+            echo "### Repository (Dependencies, Dockerfile, Secrets)"
+            echo '```'
+            head -c 40000 trivy-report.txt
+            echo '```'
+            echo "### Docker-Image (Base-Image)"
+            echo '```'
+            head -c 20000 trivy-image.txt
+            echo '```'
+          } > comment.md
+          # Ein Kommentar pro PR, der bei jedem Push aktualisiert wird
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+      - name: Gate - bei CRITICAL fehlschlagen
+        run: |
+          if grep -hE 'CRITICAL: [1-9]' trivy-report.txt trivy-image.txt; then
+            echo "::error title=Trivy::CRITICAL-Funde, siehe Report"
+            exit 1
+          fi
+
   build-test:
     name: Build und Tests
     runs-on: ubuntu-latest
